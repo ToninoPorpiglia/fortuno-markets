@@ -9,7 +9,7 @@ ONE alert to your phone with exactly what to do:
     Buy 85 shares at $142.31
     Stop loss: $140.59
     Risk: $146 (0.5% of $10,000)
-    Level $142.00 | SUPER HOT | Technology
+    Level $142.00 | HOT | Technology
 
 Rules built in (from your strategy):
   * Stop loss = just below the LOW of the 1-minute candle that broke the level.
@@ -168,14 +168,21 @@ def format_alert(ticker, info, w):
 def push(title, body, no_push=False):
     print("\n" + "=" * 50 + f"\n{title}\n{body}\n" + "=" * 50)
     if no_push:
-        return
-    try:
-        r = requests.post(f"https://ntfy.sh/{NTFY_TOPIC}", data=body.encode("utf-8"), timeout=15,
-                          headers={"Title": title.encode("ascii", "ignore").decode(), "Priority": "high",
-                                   "Tags": "chart_with_upwards_trend"})
-        print("  Phone alert sent." if r.ok else f"  Phone alert problem: {r.status_code} {r.text}")
-    except Exception as e:
-        print(f"  Phone alert failed: {e}")
+        return True
+    for attempt in range(3):                       # try 3 times so one hiccup does not lose an alert
+        try:
+            r = requests.post(f"https://ntfy.sh/{NTFY_TOPIC}", data=body.encode("utf-8"), timeout=20,
+                              headers={"Title": title.encode("ascii", "ignore").decode(), "Priority": "high",
+                                       "Tags": "chart_with_upwards_trend"})
+            if r.ok:
+                print("  Phone alert sent.")
+                return True
+            print(f"  Phone alert problem (try {attempt + 1}/3): {r.status_code} {r.text[:150]}")
+        except Exception as e:
+            print(f"  Phone alert failed (try {attempt + 1}/3): {e}")
+        time.sleep(3 * (attempt + 1))
+    print("  PHONE ALERT FAILED after 3 tries.")
+    return False
 
 
 def sent_file(now):
@@ -274,7 +281,7 @@ def main():
         selftest("--no-push" in args)
         return
     if "--demo" in args:
-        w = {"level": 142.00, "risk": 0.5, "status": "SUPER HOT", "sector": "Technology"}
+        w = {"level": 142.00, "risk": 0.5, "status": "HOT", "sector": "Technology"}
         info = {"entry": 142.01, "stop": 140.59, "shares": 35, "capped": False, "kind": "Broke the level",
                 "when": pd.Timestamp.now(tz=TZ), "risk_dollars": 35 * 1.42, "now_price": 142.40}
         title, body = format_alert("NET", info, w)

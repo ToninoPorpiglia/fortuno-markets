@@ -4,7 +4,7 @@ market_brief.py  -  Fortuno Markets AI
 Run it twice a day (Premarket Brief before the open, After-Close Brief after) and it:
   1. Pulls prices for the main indexes, QQQ, VIX and the sector ETFs.
   2. Checks your market rule (QQQ vs its 20 EMA / 50 SMA) the same way the scanner does.
-  3. Marks which sectors are HOT / SUPER HOT (same rule as the scanner).
+  3. Marks which sectors are HOT / GOOD (same rule as the scanner).
   4. Reads your newest scanner results (scan_results.csv) for the watchlist.
   5. (Optional) Asks Claude to research the news and write the plain-English analysis. Needs an API key.
   6. Saves a page (market_brief.html), uploads it to your website, and sends a short alert to your phone (ntfy).
@@ -46,7 +46,7 @@ USE_AI       = True                           # needs ANTHROPIC_API_KEY. False =
 AI_MODEL     = "claude-sonnet-5-5"
 SCAN_CSV     = "scan_results.csv"             # made by breakout_scanner.py
 SCAN_ALL_CSV = "scan_all_passers.csv"         # everyone who passed the rules (used for the "close but not A+" box)
-LOGO_FILE    = "logo.png"                     # put your Fortuno Trading logo in this folder with this name (png or jpg)
+LOGO_FILE    = "logo.jpg"                     # put your Fortuno Trading logo in this folder with this name (png or jpg)
 OUT_HTML     = "market_brief.html"
 ARCHIVE_DIR  = "briefs"                       # every brief is also saved here, one file per run
 TZ           = ZoneInfo("America/New_York")
@@ -147,11 +147,30 @@ def esc(x):
 
 
 # ------------------------------ 1. PRICES ------------------------------
+FAILED_SYMBOLS = []
+
+
 def closes(symbol, period="10d"):
+    """Daily closes for one symbol. Yahoo sometimes says no: try 3 times, then try a second method."""
+    for attempt in range(3):
+        try:
+            c = yf.Ticker(symbol).history(period=period)["Close"].dropna()
+            if len(c) >= 2:
+                return c
+        except Exception:
+            pass
+        time.sleep(2 * (attempt + 1) ** 2)            # 2s, 8s, 18s
     try:
-        return yf.Ticker(symbol).history(period=period)["Close"].dropna()
+        d = yf.download(symbol, period=period, interval="1d", progress=False, auto_adjust=True, threads=False)
+        c = d["Close"]
+        c = c.iloc[:, 0] if hasattr(c, "columns") else c
+        c = c.dropna()
+        if len(c) >= 2:
+            return c
     except Exception:
-        return None
+        pass
+    FAILED_SYMBOLS.append(symbol)
+    return None
 
 
 def get_tiles(premarket):
@@ -192,8 +211,8 @@ def get_sectors():
     top_m = set(df.nlargest(HOT_TOP_N, "month")["etf"]) & set(df[df.month > 0]["etf"])
     for r in rows:
         w, m = r["etf"] in top_w, r["etf"] in top_m
-        r["status"] = "SUPER HOT" if (w and m) else "HOT" if (w or m) else "not hot"
-    order = {"SUPER HOT": 0, "HOT": 1, "not hot": 2}
+        r["status"] = "HOT" if (w and m) else "GOOD" if (w or m) else "not hot"
+    order = {"HOT": 0, "GOOD": 1, "not hot": 2}
     return sorted(rows, key=lambda r: (order[r["status"]], -r["month"]))
 
 
@@ -242,6 +261,8 @@ def get_watchlist(limit=12):
             notes.append("EMA cluster")
         if int(num("ema10_tests") or 0) >= 1:
             notes.append(f"10 EMA x{int(num('ema10_tests'))}")
+        if int(num("ema20_rejects") or 0) >= 1:
+            notes.insert(0, f"20 EMA rejects x{int(num('ema20_rejects'))}")
         rows.append({"ticker": str(tk), "level": float(r.get("breakout_level", float("nan"))),
                      "price": num("price"), "score": num("score"),
                      "status": str(r.get("status", "")), "risk": float(r.get("risk_pct", 0.0)),
@@ -381,6 +402,69 @@ def earnings_fallback():
     return {"earnings_this_week": this_w, "earnings_next_week": next_w}
 
 
+WORLD_FEEDS = [
+    ("https://feeds.bbci.co.uk/news/world/rss.xml", "World"),
+    ("https://www.france24.com/en/rss", "France / Europe"),
+    ("https://rss.dw.com/rdf/rss-en-all", "Germany / Europe"),
+    ("https://www.theguardian.com/world/rss", "UK / World"),
+    ("https://www.aljazeera.com/xml/rss/all.xml", "Middle East / World"),
+    ("https://feeds.bbci.co.uk/news/business/rss.xml", "Business"),
+    ("https://search.cnbc.com/rs/search/combinedcms/view.xml?partnerId=wrss01&id=100727362", "World economy"),
+]
+PLACES = ["Paris", "France", "Milan", "Italy", "Rome", "Germany", "Berlin", "Brussels", "EU", "Europe", "London", "UK", "Britain",
+          "China", "Beijing", "Taiwan", "Japan", "Tokyo", "India", "Korea", "Russia", "Ukraine", "Israel", "Gaza", "Iran",
+          "Saudi", "Brazil", "Mexico", "Canada", "Turkey", "Australia", "Spain", "Switzerland"]
+# (keywords, plain-English "what it could mean for markets and you")
+WORLD_RULES = [
+    (("oil", "opec", "crude", "gas price", "energy"), "Oil prices touch almost everything. Higher oil can hurt airlines and shoppers and help energy stocks (XLE). Lower oil does the opposite."),
+    (("tariff", "trade war", "sanction", "export", "import ban", "trade deal"), "Trade fights make goods cost more for companies. That can hurt profits, especially for tech, retailers and factories."),
+    (("central bank", "ecb", "bank of england", "bank of japan", "interest rate", "rate cut", "rate hike", "inflation"), "Interest rates change how expensive borrowing is. Higher rates usually hurt growth stocks like those in QQQ. Lower rates usually help."),
+    (("war", "missile", "attack", "strike", "troops", "ceasefire", "conflict", "invasion", "military"), "Conflict makes investors nervous. Money often leaves stocks for safer places, and oil can jump. These moves can fade fast or grow."),
+    (("china", "taiwan", "chip", "semiconductor"), "China and Taiwan matter for tech because so many chips and parts come from there. Trouble can hit Nvidia, Apple and the whole QQQ."),
+    (("election", "vote", "parliament", "government", "budget", "minister", "president"), "Political uncertainty can move that country's money and stocks, and sometimes spills into US markets if investors get scared."),
+    (("ai ", "artificial intelligence", "nvidia", "openai"), "AI news moves the big tech stocks, and those drive QQQ and a big part of the S&P 500."),
+    (("bank", "debt", "default", "bond", "recession", "growth", "unemployment", "jobs"), "News about the economy's health changes how much companies are expected to earn, which moves stocks."),
+]
+
+
+def world_fallback(max_items=7):
+    """Free, no-AI world headlines from public news feeds, each with a general 'what it could mean' line."""
+    import xml.etree.ElementTree as ET
+    import re as _re
+    cands = []
+    for url, src in WORLD_FEEDS:
+        try:
+            r = requests.get(url, timeout=12, headers={"User-Agent": "Mozilla/5.0"})
+            root = ET.fromstring(r.content)
+        except Exception:
+            continue
+        n = 0
+        for it in list(root.iter("item"))[:25]:
+            title = (it.findtext("title") or "").strip()
+            desc = _re.sub(r"<[^>]+>", "", (it.findtext("description") or "")).strip()
+            text = (title + " " + desc).lower() + " "
+            effect = next((e for kws, e in WORLD_RULES if any(k in text for k in kws)), None)
+            if not title or not effect:
+                continue
+            where = next((pl for pl in PLACES if _re.search(r"\b" + pl + r"\b", title + " " + desc)), src)
+            what = title if not desc else title + ". " + (desc[:170].rsplit(" ", 1)[0] + "..." if len(desc) > 170 else desc)
+            cands.append({"where": where, "what": what, "effect": effect, "_src": src})
+            n += 1
+            if n >= 3:
+                break
+    out, seen_src, seen_eff, seen_what = [], {}, {}, set()
+    for c in cands:                                   # mix of places and of reasons
+        if c["what"] in seen_what or seen_src.get(c["_src"], 0) >= 2 or seen_eff.get(c["effect"], 0) >= 2:
+            continue
+        seen_what.add(c["what"])
+        seen_src[c["_src"]] = seen_src.get(c["_src"], 0) + 1
+        seen_eff[c["effect"]] = seen_eff.get(c["effect"], 0) + 1
+        out.append({k: v for k, v in c.items() if k != "_src"})
+        if len(out) >= max_items:
+            break
+    return out
+
+
 def market_overview(tiles, tier, sectors):
     """A short plain-English summary of what is going on, built from the numbers."""
     by = {t["name"].split(" (")[0].replace(" futures", ""): t for t in tiles}
@@ -396,7 +480,7 @@ def market_overview(tiles, tier, sectors):
             bits.append(f"The market is mixed: the S&P 500 is {sp['chg']:+.2f}% and QQQ (tech) is {qq['chg']:+.2f}%.")
     bits.append(bars_meaning(tiles))
     if sectors:
-        hot = [x for x in sectors if x.get("status") in ("SUPER HOT", "HOT")]
+        hot = [x for x in sectors if x.get("status") in ("HOT", "GOOD")]
         if hot:
             bits.append("Hottest sector right now: " + hot[0]["name"] + " (" + hot[0]["etf"] + ").")
     if tier:
@@ -420,7 +504,7 @@ def fallback_ai(tiles, tier, headlines, yld, sectors=None):
     for h in headlines[:2]:
         items.append({"tag": "fact", "text": h})
     if sectors:
-        hot = [x for x in sectors if x.get("status") in ("SUPER HOT", "HOT")]
+        hot = [x for x in sectors if x.get("status") in ("HOT", "GOOD")]
         if hot:
             items.append({"tag": "fact", "text": f"Hottest sector: {hot[0]['name']} ({hot[0]['etf']}), {hot[0]['week']:+.1f}% this week and {hot[0]['month']:+.1f}% this month."})
     if "Russell" in by and "S&P 500" in by:
@@ -507,12 +591,12 @@ def build_page(label, now, tiles, sectors, tier, watch, ai, ai_used, yld=None, t
         body = "".join(
             f"<tr><td><b>{esc(s['name'])}</b></td><td>{esc(s['etf'])}</td><td>{pct(s.get('today'))}</td>"
             f"<td>{pct(s.get('week'))}</td><td>{pct(s.get('month'))}</td>"
-            f"<td><span class='pill {({'SUPER HOT': 'heat-super', 'HOT': 'heat-hot'}).get(s.get('status'), 'heat-no')}'>{esc(s.get('status') or '—')}</span></td></tr>"
+            f"<td><span class='pill {({'HOT': 'heat-super', 'GOOD': 'heat-hot'}).get(s.get('status'), 'heat-no')}'>{esc(s.get('status') or '—')}</span></td></tr>"
             for s in sectors)
         sec_html = ("<section><h2>Sectors, hottest first</h2><div class='panel scroll'><table><thead><tr><th>Sector</th><th>ETF</th>"
                     "<th>Today</th><th>This week</th><th>This month</th><th>Heat</th></tr></thead>"
                     f"<tbody>{body}</tbody></table>"
-                    "<p class='note'>A sector is HOT if its ETF is in the top 3 for the week or the month (and positive). SUPER HOT means top 3 for both. "
+                    "<p class='note'>A sector is HOT if its ETF is in the top 3 for BOTH the week and the month (and positive). GOOD means top 3 for just one. "
                     "Trading in a hot sector is what lets you raise your risk.</p></div></section>")
 
     ranked = ""
@@ -546,7 +630,8 @@ def build_page(label, now, tiles, sectors, tier, watch, ai, ai_used, yld=None, t
         body = "".join(f"<tr><td><b>{esc(w.get('where', ''))}</b></td><td>{esc(w.get('what', ''))}</td><td>{esc(w.get('effect', ''))}</td></tr>"
                        for w in ai["world"][:7])
         world_html = ("<section><h2>Around the world</h2><div class='panel scroll'><table><thead><tr><th>Where</th><th>What is happening</th>"
-                      f"<th>What it means for markets and you</th></tr></thead><tbody>{body}</tbody></table></div></section>")
+                      f"<th>What it could mean for markets and you</th></tr></thead><tbody>{body}</tbody></table>"
+                      + (f"<p class='note'>{esc(ai['world_note'])}</p>" if ai.get("world_note") else "") + "</div></section>")
     elif not ai_used:
         world_html = ("<section><h2>Around the world</h2><div class='panel'><p class='note'>World news and plain-English explanations "
                       "show up here when the AI writer is turned on.</p></div></section>")
@@ -585,20 +670,19 @@ def build_page(label, now, tiles, sectors, tier, watch, ai, ai_used, yld=None, t
             return "-" if v is None else f"<span class='{cls(v)}'>{v:+.1f}%</span>"
         body = "".join(
             f"<tr><td><b>{esc(r['ticker'])}</b>{LEADER_TAG if r['leader'] else ''}</td>"
-            f"<td>{'-' if r.get('score') is None else format(r['score'], 'g') + '/10'}</td>"
             f"<td>${r['level']:,.2f}</td><td>{away(r)}</td>"
             f"<td>{esc(r['sector'])}<br><span class='note'>{esc(r['status'])}</span></td>"
             f"<td>{mv(r.get('sec_week'))}</td><td>{mv(r.get('sec_month'))}</td>"
             f"<td>{esc(r.get('notes') or '-')}</td></tr>"
             for r in watch["rows"])
-        wl = (f"<div class='panel scroll'><table><thead><tr><th>Ticker</th><th>Score</th><th>Breakout level (PDH)</th><th>To level</th>"
+        wl = (f"<div class='panel scroll'><table><thead><tr><th>Ticker</th><th>Breakout level (PDH)</th><th>To level</th>"
               f"<th>Sector / heat</th><th>Sector week</th><th>Sector month</th><th>Notes</th>"
               f"</tr></thead><tbody>{body}</tbody></table>"
-              f"<p class='note'>A+ setups only ({len(watch['rows'])}), scanner last ran {ran_txt}. Score is out of 10. PDH = previous day high, your breakout level; "
+              f"<p class='note'>Watchlist ({len(watch['rows'])}), scanner last ran {ran_txt}. PDH = previous day high, your breakout level; "
               f"'To level' is how far the price still has to climb. Compare each stock's sector week and month to its own move. "
               f"When one breaks, the breakout alert on your phone gives shares, entry, stop loss and risk.</p></div>")
     elif watch is not None:
-        wl = ("<div class='panel'><p>No A+ setups from the last scan. That is normal. No trade beats a forced trade.</p>"
+        wl = ("<div class='panel'><p>No stocks passed the scan today. That is normal. No trade beats a forced trade.</p>"
               f"<p class='note'>Scanner last ran {ran_txt}.</p></div>")
     else:
         wl = ("<div class='panel'><p>No scan results found. Run <code>python3 breakout_scanner.py</code> first, "
@@ -608,12 +692,10 @@ def build_page(label, now, tiles, sectors, tier, watch, ai, ai_used, yld=None, t
         nrows = ""
         for r in watch["near"]:
             lvl = "-" if r["level"] != r["level"] else "$" + format(r["level"], ",.2f")
-            sc = "-" if r["score"] is None else format(r["score"], "g") + "/10"
-            nrows += ("<tr><td><b>" + esc(r["ticker"]) + "</b></td><td>" + sc + "</td><td>" + lvl + "</td><td>"
-                      + esc(r["sector"]) + "<br><span class='note'>" + esc(r["status"]) + "</span></td><td>"
-                      + esc(r["why"] or "-") + "</td></tr>")
-        wl += ("<div class='panel scroll' style='margin-top:12px'><p><b>Close, but NOT A+</b> (watch only, no phone alerts)</p>"
-               "<table><thead><tr><th>Ticker</th><th>Score</th><th>Breakout level</th><th>Sector / heat</th><th>Score came from</th></tr></thead>"
+            nrows += ("<tr><td><b>" + esc(r["ticker"]) + "</b></td><td>" + lvl + "</td><td>"
+                      + esc(r["sector"]) + "<br><span class='note'>" + esc(r["status"]) + "</span></td></tr>")
+        wl += ("<div class='panel scroll' style='margin-top:12px'><p><b>Also passed, past the top 15</b> (watch only, no phone alerts)</p>"
+               "<table><thead><tr><th>Ticker</th><th>Breakout level</th><th>Sector / heat</th></tr></thead>"
                "<tbody>" + nrows + "</tbody></table></div>")
 
     logo_html = ""
@@ -725,7 +807,7 @@ PLAIN = {"GOOD": "Good market for breakouts", "NEUTRAL": "Be careful, smaller si
 def push(label, tiles, tier, watch, ai, click_url=""):
     if NTFY_TOPIC.startswith("PASTE"):
         print("  (phone alert skipped: put your topic name in NTFY_TOPIC at the top of this file)")
-        return
+        return True
     lines = []
     if tier:
         lines.append(f"Market: {tier['tier']} - {PLAIN[tier['tier']]}")
@@ -740,21 +822,53 @@ def push(label, tiles, tier, watch, ai, click_url=""):
     headers = {"Title": label.encode("ascii", "ignore").decode(), "Priority": "default"}
     if click_url:
         headers["Click"] = click_url
+    return send_phone("\n".join(lines), headers)
+
+
+def send_phone(text, headers):
+    """Sends to ntfy. Tries 3 times. Returns True only if ntfy accepted it."""
+    for attempt in range(3):
+        try:
+            r = requests.post(f"https://ntfy.sh/{NTFY_TOPIC}", data=text.encode("utf-8"), headers=headers, timeout=20)
+            if r.ok:
+                print("  Phone alert sent.")
+                return True
+            print(f"  Phone alert problem (try {attempt + 1}/3): {r.status_code} {r.text[:150]}")
+        except Exception as e:
+            print(f"  Phone alert failed (try {attempt + 1}/3): {e}")
+        time.sleep(5 * (attempt + 1))
+    print("  PHONE ALERT FAILED after 3 tries.")
+    return False
+
+
+def phone_problem(title, text):
+    """A short 'something is wrong' message, so a missing brief never fails in silence."""
+    if NTFY_TOPIC.startswith("PASTE"):
+        return
     try:
-        r = requests.post(f"https://ntfy.sh/{NTFY_TOPIC}", data="\n".join(lines).encode("utf-8"), headers=headers, timeout=15)
-        print("  Phone alert sent." if r.ok else f"  Phone alert problem: {r.status_code} {r.text}")
-    except Exception as e:
-        print(f"  Phone alert failed: {e}")
+        requests.post(f"https://ntfy.sh/{NTFY_TOPIC}", data=text.encode("utf-8"), timeout=20,
+                      headers={"Title": title.encode("ascii", "ignore").decode(), "Priority": "high", "Tags": "warning"})
+    except Exception:
+        pass
 
 
 # ------------------------------ 6. PUBLISH TO YOUR WEBSITE ------------------------------
 def publish_to_github(page_html, now):
+    for attempt in range(3):
+        url = _publish_once(page_html, now)
+        if url != "":
+            return url                                  # a link, or None when there is no token (skipped)
+        time.sleep(5 * (attempt + 1))
+    return ""
+
+
+def _publish_once(page_html, now):
     """Uploads the page as index.html to your GitHub repo. GitHub Pages then shows it as your website."""
     try:
         token = os.environ.get("GITHUB_TOKEN", "").strip() or open(TOKEN_FILE).read().strip()
     except Exception:
         print(f"  (website upload skipped: no {TOKEN_FILE} file found)")
-        return ""
+        return None
     api = f"https://api.github.com/repos/{GITHUB_USER}/{GITHUB_REPO}/contents/index.html"
     headers = {"Authorization": f"Bearer {token}", "Accept": "application/vnd.github+json",
                "X-GitHub-Api-Version": "2022-11-28"}
@@ -818,8 +932,11 @@ def main():
 
     tiles = get_tiles(premarket=not evening)
     if not tiles:
-        print("Could not get any prices (Yahoo may be rate-limiting). Wait a minute and try again.")
-        return
+        print("PROBLEM: could not get any prices (Yahoo may be blocking this computer).")
+        if "--no-push" not in args:
+            phone_problem(f"{label} could not be made",
+                          "Yahoo did not return prices, so there is no brief right now. It will try again in a few minutes.")
+        sys.exit(1)
     yld, sectors, tier, watch = None, get_sectors(), qqq_tier(), get_watchlist()
 
     global USE_AI
@@ -831,6 +948,9 @@ def main():
         ai = fallback_ai(tiles, tier, get_headlines(), yld, sectors)
     if not (ai.get("earnings_this_week") or ai.get("earnings_next_week")):
         ai.update(earnings_fallback())
+    if not ai.get("world"):
+        ai["world"] = world_fallback()
+        ai["world_note"] = "Headlines come from public news sites (BBC, France 24, DW, The Guardian, Al Jazeera, CNBC). The 'what it means' lines are general rules, not written about each story."
     note = ("Index numbers are FUTURES (they trade before the open); change is versus the last close." if not evening
             else "Change is today's move versus yesterday's close.")
 
@@ -851,13 +971,20 @@ def main():
         f.write(page)
     print(f"  Saved {OUT_HTML} (and a copy in {ARCHIVE_DIR}/). Right-click it in VS Code > Reveal in Finder > double-click.")
 
-    url = ""
+    url, web_ok, phone_ok = "", True, True
     if "--no-web" not in args:
         public_page = build_page(label, now, tiles, sectors, tier, watch, ai, ai_used, yld, note, public=True, recap=recap)
         url = publish_to_github(public_page, now)
+        web_ok = url != ""                                # "" = tried and failed. None = no token on this computer
+        url = url or ""
 
     if "--no-push" not in args:
-        push(label, tiles, tier, watch, ai, url)
+        phone_ok = push(label, tiles, tier, watch, ai, url) is not False
+    if FAILED_SYMBOLS:
+        print("  Some prices were missing: " + ", ".join(sorted(set(FAILED_SYMBOLS))))
+    if not (web_ok and phone_ok):
+        print("PROBLEM: " + ("the website upload failed. " if not web_ok else "") + ("the phone alert failed." if not phone_ok else ""))
+        sys.exit(1)
 
 
 if __name__ == "__main__":

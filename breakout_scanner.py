@@ -1,36 +1,31 @@
 """
-Breakout Scanner  (v7)
+Breakout Scanner  (v8)
 ----------------------
 Finds uptrending, tight-consolidating stocks that are close to breaking out,
 and shows each one's BREAKOUT LEVEL (PDH = previous day high).
 
 MUST PASS (all on DAILY candles):
   1. Price             > $3
-  2. ADR (20-day)      > 2%                 (the stock actually moves)
-  3. Avg volume (50d)  > 500,000 shares
+  2. ADR (20-day)      >= 2%                (the stock actually moves)
+  3. Avg volume (10d)  > 500,000 shares     (same as TradingView "Average Volume 10D")
   4. Market cap        >= $2 billion
   5. Price             > 200 SMA            (the uptrend check)
-  6. 200 SMA is not falling (today vs 20 days ago)
-  7. TIGHT, last 5 days:
-       a) Shrink      <= 0.7   candles are calmer than normal
-       b) Base/ADR    <= 1.5   the whole 5-day box is small
-       c) Close position >= 0.25   closed in the top 3/4 of the box (not the bottom)
-  8. Double-check: every finalist is re-downloaded alone and re-tested.
+  6. 200 SMA flat or rising (today vs 20 days ago), never falling
+  7. TIGHT, last 3 days:
+       a) Shrink      <= 0.8   candles are calmer than normal
+       b) Base/ADR    <= 1.5   the whole 3-day box is small
+       c) Close position >= 0.25   closed in the top 75% of the box (not the bottom 25%)
+  8. 10 EMA above the 20 EMA, or at most 0.5 ADR below it
+  9. Double-check: every finalist is re-downloaded alone and re-tested.
 
-LABELS ONLY (not required):
-  - Hot sector: SUPER HOT SECTOR / HOT SECTOR / not hot
+NO SCORE (v8). Every stock that passes is on the watchlist (best first, max 15).
+
+LABELS ONLY (not required, they only sort the list):
+  - Sector: HOT SECTOR = top 3 of 11 for BOTH the week and the month
+            GOOD SECTOR = top 3 for the week OR the month (just one)
+  - 20 EMA rejects xN: N of the last 10 days wicked UNDER the 20 EMA but closed ABOVE it (bonus sign)
   - LEADER: made a new 52-week high in the last 20 days AND is still within 10% of it
   - EMA cluster: 10 EMA, 20 EMA and 50 SMA all within 1 ADR of each other
-  - 10 EMA xN: N of the last 10 days wicked the 10 EMA but closed above it
-
-NEW IN v5:
-  - MARKET ANALYSIS box at the top: is QQQ above its 20 EMA? (GOOD / BAD market),
-    plus a one-line breakdown and a headline.
-  - Big, easy-to-read results page saved as scan_results.html (set OPEN_BROWSER = True to auto-open).
-  - v6: strict tightness numbers back, new 10/20 EMA rule, market tier GOOD / NEUTRAL / BAD.
-  - v7: SETUP SCORE out of 10. Only A+ setups (score 6+, best 10) are shown and watched by the alerts.
-        Everything else that passed is saved in scan_all_passers.csv. Sector week/month % shown next to each stock.
-  - RISK % per stock (market + sector decide it) and a position-size calculator (--size).
 
 HOW TO RUN:
   Position size for a breakout:    python3 breakout_scanner.py --size NET --low 346.80 --account 25000
@@ -71,11 +66,11 @@ MIN_ADR_PCT = 2.0
 MIN_AVG_VOLUME = 500_000
 MIN_MARKET_CAP = 2_000_000_000
 ADR_DAYS = 20          # ADR lookback
-VOLUME_DAYS = 50       # avg volume lookback
+VOLUME_DAYS = 10       # avg volume lookback (TradingView: Average Volume 10D)
 
 # --- Tightness (the consolidation part). Change these to experiment! ---
-TIGHT_DAYS = 5            # how many recent days make up the "base" (try 4, 5, 10)
-MAX_SHRINK = 0.8          # a) avg daily range of those days must be <= 70% of normal ADR
+TIGHT_DAYS = 3            # how many recent days make up the "base" (try 3, 5)
+MAX_SHRINK = 0.8          # a) avg daily range of those days must be <= 80% of normal ADR
 MAX_BASE_ADR = 1.5        # b) the whole base must be <= 1.5 ADRs tall (1.0 is very strict)
 MIN_CLOSE_POSITION = 0.25 # c) close must be above the bottom quarter of the base (0 = off)
 SMA200_SLACK = 1.0        # 200 SMA must not be falling (0.98 would allow a 2% dip)
@@ -87,16 +82,15 @@ EMA_MAX_GAP_ADR = 0.5     # if the 10 is BELOW the 20, it may be at most this ma
 LEADER_NEW_HIGH_DAYS = 20       # LEADER: made a new 52-week high within this many trading days...
 LEADER_MAX_BELOW_HIGH_PCT = 10  # ...and is still within this % of that high
 CLUSTER_MAX_ADR = 1.0           # EMA cluster: 10 EMA, 20 EMA, 50 SMA within this many ADRs
-EMA_TEST_DAYS = 10              # look back this many days for 10 EMA wick-and-hold days
+EMA_TEST_DAYS = 10              # look back this many days for 10 EMA / 20 EMA wick-and-hold days
 
-# --- Setup score (out of 10). Only A+ setups get shown on the list and watched by the alerts ---
-MIN_SCORE = 6             # a stock needs at least this many points to be called A+
-MAX_SHOW = 10             # never show more than this many A+ setups (best first)
+# --- Watchlist size (no score for now: every stock that passes is on it, best first) ---
+MAX_SHOW = 15             # never show / watch more than this many
 
 # --- Risk / position size. EDIT ACCOUNT_SIZE to your real number! ---
 ACCOUNT_SIZE = 10_000     # your account size in dollars
-RISK_GOOD_MARKET = {"SUPER HOT": 1.0, "HOT": 0.75, "not hot": 0.5, "unknown": 0.5}  # % of account
-RISK_NEUTRAL_MARKET = {"SUPER HOT": 0.5, "HOT": 0.25, "not hot": 0.25, "unknown": 0.25}  # pullback / basing market
+RISK_GOOD_MARKET = {"HOT": 1.0, "GOOD": 0.75, "not hot": 0.5, "unknown": 0.5}  # % of account
+RISK_NEUTRAL_MARKET = {"HOT": 0.5, "GOOD": 0.25, "not hot": 0.25, "unknown": 0.25}  # pullback / basing market
 RISK_BAD_MARKET = 0.25    # % of account when the market is clearly bad
 MARKET_CLUSTER_PCT = 2.0  # QQQ 10 EMA, 20 EMA, 50 SMA within this % of price = "bunched up"
 NEWS_NEGATIVE_MIN = 3     # this many negative headlines (of the latest 5) steps risk down one level
@@ -109,7 +103,7 @@ BATCH_SIZE = 150       # tickers downloaded per batch (smaller = fewer blocks)
 BATCH_PAUSE = 3        # seconds to rest between batches
 RETRY_ROUNDS = 3       # how many times to retry tickers Yahoo blocked
 RETRY_PAUSE = 30       # seconds to wait before each retry round
-HOT_TOP_N = 3          # a sector is "hot" if it ranks in the top N of 11
+HOT_TOP_N = 3          # HOT = top N of 11 for week AND month. GOOD = top N for one of them
 
 AS_OF = None           # set by --date. None = use the latest finished day.
 
@@ -226,7 +220,8 @@ def evaluate(df: pd.DataFrame):
     sma50 = close.tail(50).mean()
     ema10_series = close.ewm(span=10, adjust=False).mean()
     ema10 = ema10_series.iloc[-1]
-    ema20 = close.ewm(span=20, adjust=False).mean().iloc[-1]
+    ema20_series = close.ewm(span=20, adjust=False).mean()
+    ema20 = ema20_series.iloc[-1]
 
     # Each day's range as a percent: how far it moved from low to high
     daily_range = (df["High"] / df["Low"] - 1) * 100
@@ -259,24 +254,27 @@ def evaluate(df: pd.DataFrame):
     recent = df.tail(EMA_TEST_DAYS)
     ema10_recent = ema10_series.tail(EMA_TEST_DAYS)
     ema10_tests = int(((recent["Low"] <= ema10_recent) & (recent["Close"] >= ema10_recent)).sum())
+    ema20_recent = ema20_series.tail(EMA_TEST_DAYS)
+    # wick went UNDER the 20 EMA, but the candle closed back ABOVE it = buyers defended it
+    ema20_rejects = int(((recent["Low"] < ema20_recent) & (recent["Close"] > ema20_recent)).sum())
 
     ema_gap_adr = ((ema20 - ema10) / price * 100) / adr if (ema10 < ema20 and adr > 0) else 0.0
     ema_ok = bool(ema10 >= ema20 or ema_gap_adr <= EMA_MAX_GAP_ADR)
 
     checks = [
         ("Price", f"> ${MIN_PRICE:g}", f"${price:.2f}", bool(price > MIN_PRICE)),
-        ("ADR (20-day)", f"> {MIN_ADR_PCT:g}%", f"{adr:.1f}%", bool(adr > MIN_ADR_PCT)),
-        ("Avg volume (50-day)", f"> {MIN_AVG_VOLUME / 1e3:,.0f}K",
+        ("ADR (20-day)", f">= {MIN_ADR_PCT:g}%", f"{adr:.1f}%", bool(adr >= MIN_ADR_PCT)),
+        (f"Avg volume ({VOLUME_DAYS}-day)", f"> {MIN_AVG_VOLUME / 1e3:,.0f}K",
          f"{avg_vol / 1e3:,.0f}K", bool(avg_vol > MIN_AVG_VOLUME)),
         ("Price above 200 SMA", "price > 200 SMA",
          f"${price:.2f} vs ${sma200:.2f}", bool(price > sma200)),
-        ("200 SMA not falling", f"now >= {SMA200_SLACK:g} x 20 days ago",
+        ("200 SMA flat or rising", "now >= 20 days ago",
          f"${sma200:.2f} vs ${sma200_before:.2f}", bool(sma200 >= sma200_before * SMA200_SLACK)),
         ("10/20 EMA stacked or close", f"10>=20 or gap<={EMA_MAX_GAP_ADR:g} ADR",
          f"10 EMA ${ema10:.2f} vs 20 EMA ${ema20:.2f}", ema_ok),
         ("Shrink (candles calm?)", f"<= {MAX_SHRINK:g}", f"{shrink:.2f}", bool(shrink <= MAX_SHRINK)),
         ("Base/ADR (box small?)", f"<= {MAX_BASE_ADR:g}", f"{base_adr:.2f}", bool(base_adr <= MAX_BASE_ADR)),
-        ("Close position in box", f">= {MIN_CLOSE_POSITION:g}", f"{close_pos:.2f}",
+        ("Close not in bottom 25% of box", f">= {MIN_CLOSE_POSITION:g}", f"{close_pos:.2f}",
          bool(close_pos >= MIN_CLOSE_POSITION)),
     ]
     metrics = {
@@ -285,42 +283,11 @@ def evaluate(df: pd.DataFrame):
         "adr": adr, "avg_vol": avg_vol, "gain_3m": gain_3m, "below_high": below_high,
         "days_since_high": days_since_high,
         "leader": leader, "ema_cluster": ema_cluster, "cluster_adr": cluster_adr,
-        "ema10_tests": ema10_tests,
+        "ema10_tests": ema10_tests, "ema20_rejects": ema20_rejects,
         "shrink": shrink, "base_adr": base_adr, "close_pos": close_pos,
         "base_range_pct": base_range_pct,
     }
     return metrics, checks
-
-
-def score_setup(m, status="unknown"):
-    """Setup score out of 10, and the reasons. The must-pass rules already decided the stock is OK;
-    the score decides how close it is to your ideal picture (tight, clustered, tested the 10 EMA, leader, hot sector)."""
-    pts, why = 0.0, []
-
-    def add(p, label):
-        nonlocal pts
-        pts += p
-        why.append(label)
-
-    if m["shrink"] <= 0.5:
-        add(1, "very calm candles")
-    if m["base_adr"] <= 1.0:
-        add(1, "tight box")
-    if m["close_pos"] >= 0.6:
-        add(1, "closing near the top")
-    if m["ema10"] >= m["ema20"]:
-        add(1, "10 EMA above 20 EMA")
-    if m["ema_cluster"]:
-        add(1, "EMA cluster")
-    if m["ema10_tests"] >= 1:
-        add(min(int(m["ema10_tests"]), 2), f"10 EMA test x{int(m['ema10_tests'])}")
-    if m["leader"]:
-        add(1, "LEADER")
-    if status == "SUPER HOT":
-        add(2, "SUPER HOT sector")
-    elif status == "HOT":
-        add(1, "HOT sector")
-    return pts, why
 
 
 def passes_technical_filters(df: pd.DataFrame):
@@ -522,9 +489,9 @@ def get_sector_strength() -> pd.DataFrame:
         hot_w = r["week_rank"] <= HOT_TOP_N and r["week"] > 0
         hot_m = r["month_rank"] <= HOT_TOP_N and r["month"] > 0
         if hot_w and hot_m:
-            return "SUPER HOT"      # strong on BOTH week and month
+            return "HOT"            # top 3 on BOTH week and month
         if hot_w or hot_m:
-            return "HOT"            # strong on one timeframe
+            return "GOOD"        # top 3 on just one of them
         return "not hot"
 
     s["status"] = s.apply(label, axis=1)
@@ -679,9 +646,20 @@ def size_command(ticker: str, low: float, account: float, entry, pdh):
 
 
 # ----------------------------- STEP 5: DISPLAY -----------------------------
-STATUS_COLOR = {"SUPER HOT": "bold red", "HOT": "yellow", "unknown": "dim"}
-HOT_LABEL = {"SUPER HOT": "SUPER HOT SECTOR", "HOT": "HOT SECTOR",
+STATUS_COLOR = {"HOT": "bold red", "GOOD": "yellow", "unknown": "dim"}
+HOT_LABEL = {"HOT": "HOT SECTOR", "GOOD": "GOOD SECTOR",
              "not hot": "not hot", "unknown": "unknown"}
+
+
+def stock_notes(r):
+    notes = []
+    if int(r.get("ema20_rejects", 0) or 0) >= 1:
+        notes.append(f"20 EMA rejects x{int(r['ema20_rejects'])}")
+    if r["ema_cluster"]:
+        notes.append("EMA cluster")
+    if int(r["ema10_tests"]) >= 1:
+        notes.append(f"10 EMA x{int(r['ema10_tests'])}")
+    return notes
 
 
 def fmt_price(p: float) -> str:
@@ -694,9 +672,9 @@ def fmt_cap(c: float) -> str:
 
 def show_sector_table(sectors: pd.DataFrame):
     t = Table(title="Sector Performance", header_style="bold white")
-    for col in ["Sector", "ETF", "Week %", "Month %", "Status"]:
+    for col in ["Sector", "ETF", "Week %", "Month %", "Status"]:  # best week first
         t.add_column(col)
-    for sector, r in sectors.sort_values("month", ascending=False).iterrows():
+    for sector, r in sectors.sort_values("week", ascending=False).iterrows():
         color = STATUS_COLOR.get(r["status"], "white")
         t.add_row(sector, r["etf"], f"{r['week']:+.2f}", f"{r['month']:+.2f}",
                   f"[{color}]{r['status']}[/{color}]")
@@ -713,86 +691,40 @@ def to_level(r):
 
 
 def show_results(df: pd.DataFrame, title=None):
-    """Terminal table: fewer columns, roomy, wraps instead of cutting off. Full detail is in the HTML page."""
-    title = title or f"A+ Setups ({len(df)})  -  best score first"
+    """Terminal table: just ticker, price and breakout level. Everything else is saved in the CSV files."""
+    title = title or f"Watchlist ({len(df)})"
     if AS_OF:
         title += f"  -  AS OF {AS_OF}"
-    t = Table(title=title, header_style="bold white", padding=(0, 2), show_lines=True, expand=True)
-    t.add_column("Ticker", no_wrap=True, min_width=7)
-    t.add_column("Score", no_wrap=True, justify="right", min_width=6)
-    t.add_column("Price", no_wrap=True, justify="right", min_width=9)
-    t.add_column("BREAKOUT LEVEL\n(PDH)", no_wrap=True, justify="right", min_width=14)
-    t.add_column("Hot Sector?\n(sector week | month)", min_width=22, overflow="fold")
-    t.add_column("Risk", no_wrap=True, justify="right", min_width=6)
-    t.add_column("Leader?", no_wrap=True, min_width=8)
-    t.add_column("Notes + where the score came from", overflow="fold", ratio=2)
-
+    t = Table(title=title, header_style="bold white", padding=(0, 3), show_lines=False)
+    t.add_column("Ticker", no_wrap=True)
+    t.add_column("Price", no_wrap=True, justify="right")
+    t.add_column("Breakout level (PDH)", no_wrap=True, justify="right")
     for ticker, r in df.iterrows():
-        color = STATUS_COLOR.get(r["status"], "white")
-        label = HOT_LABEL.get(r["status"], r["status"])
-        notes = []
-        if r["ema_cluster"]:
-            notes.append("EMA cluster")
-        if int(r["ema10_tests"]) >= 1:
-            notes.append(f"10 EMA x{int(r['ema10_tests'])}")
-        t.add_row(
-            f"[bold green]{ticker}[/bold green]",
-            f"[bold]{r['score']:g}/10[/bold]",
-            fmt_price(r["price"]),
-            f"[bold cyan]{fmt_price(r['breakout_level'])}[/bold cyan]\n[dim]{to_level(r):+.1f}% away[/dim]",
-            f"[{color}]{label}[/{color}]\n[bold]{r['sector']}[/bold]\n[dim]week {fmt_pct(r['sector_week'])} | month {fmt_pct(r['sector_month'])}[/dim]",
-            f"{r['risk_pct']:g}%",
-            "[bold green]LEADER[/bold green]" if r["leader"] else "-",
-            "\n".join(notes) + "\n[dim]Score from: " + (r["why"] if r["why"] else "nothing yet") + "[/dim]",
-        )
+        t.add_row(f"[bold]{ticker}[/bold]", fmt_price(r["price"]),
+                  f"[bold green]{fmt_price(r['breakout_level'])}[/bold green]")
     console.print(t)
-    console.print("[dim]Score = how close to your ideal picture (out of 10). Risk = % of your account to risk "
-                  "(market + sector). Full details: open scan_results.html.[/dim]")
 
 
 def write_html(df: pd.DataFrame, sectors: pd.DataFrame, market: dict, path: str, rest=None, closest=False):
     """Big, readable web page with everything. Opens in your browser."""
     e = html.escape
     def build_rows(frame):
-        rows = []
-        for ticker, r in frame.iterrows():
-            cls = {"SUPER HOT": "super", "HOT": "hot"}.get(r["status"], "")
-            notes = []
-            if r["ema_cluster"]:
-                notes.append("EMA cluster")
-            if int(r["ema10_tests"]) >= 1:
-                notes.append(f"10 EMA x{int(r['ema10_tests'])}")
-            rows.append(
-                f"<tr class='{cls}'><td class='tk'>{e(ticker)}</td><td><b>{r['score']:g}/10</b></td>"
-                f"<td>{fmt_price(r['price'])}</td>"
-                f"<td class='lvl'>{fmt_price(r['breakout_level'])}</td><td>{to_level(r):+.1f}%</td>"
-                f"<td><b>{e(HOT_LABEL.get(r['status'], r['status']))}</b></td>"
-                f"<td>{e(r['sector'])}</td><td>{fmt_pct(r['sector_week'])}</td><td>{fmt_pct(r['sector_month'])}</td>"
-                f"<td>{r['risk_pct']:g}%</td><td>{'LEADER' if r['leader'] else '-'}</td>"
-                f"<td>{r['adr']:.1f}%</td><td>{r['gain_3m']:+.0f}%</td>"
-                f"<td>{r['shrink']:.2f}</td><td>{r['base_adr']:.2f}</td>"
-                f"<td>{r['avg_vol'] / 1e6:.1f}M</td><td>{fmt_cap(r['mcap'])}</td>"
-                f"<td>{e(', '.join(notes) or '-')}</td></tr>")
-        return "".join(rows)
+        return "".join(f"<tr><td class='tk'>{e(ticker)}</td><td>{fmt_price(r['price'])}</td>"
+                       f"<td class='lvl'>{fmt_price(r['breakout_level'])}</td></tr>"
+                       for ticker, r in frame.iterrows())
 
-    head = ("<tr><th>Ticker</th><th>Score</th><th>Price</th><th>BREAKOUT LEVEL (PDH)</th><th>To level</th>"
-            "<th>Hot Sector?</th><th>Sector</th><th>Sector week</th><th>Sector month</th>"
-            "<th>Risk</th><th>Leader?</th><th>ADR</th><th>3M</th><th>Shrink</th><th>Base/ADR</th>"
-            "<th>Avg Vol</th><th>Mkt Cap</th><th>Notes</th></tr>")
+    head = "<tr><th>Ticker</th><th>Price</th><th>Breakout level (PDH)</th></tr>"
     rows = build_rows(df)
     rest_html = ""
     if rest is not None and len(rest):
-        rest_html = (f"<h2>Passed the rules but NOT A+ ({len(rest)})</h2>"
-                     f"<p class='small'>Score below {MIN_SCORE}, so they are not on your watchlist or alerts.</p>"
+        rest_html = (f"<h2>Also passed, but past the top {MAX_SHOW} ({len(rest)})</h2>"
+                     f"<p class='small'>Not on your watchlist or alerts.</p>"
                      f"<div class='wrap'><table>{head}{build_rows(rest)}</table></div>")
-    if closest:
-        top_title = f"No A+ setups today. Closest {len(df)} (do not force trades)"
-    else:
-        top_title = f"A+ Setups ({len(df)}) - best score first"
+    top_title = f"Watchlist ({len(df)}) - hot sector and 20 EMA rejects first"
     sec_rows = "".join(
         f"<tr><td>{e(n)}</td><td>{x['etf']}</td><td>{x['week']:+.2f}%</td><td>{x['month']:+.2f}%</td>"
         f"<td><b>{e(HOT_LABEL.get(x['status'], x['status']))}</b></td></tr>"
-        for n, x in sectors.sort_values("month", ascending=False).iterrows())
+        for n, x in sectors.sort_values("week", ascending=False).iterrows())
     if market.get("ok"):
         mcls = {"GOOD": "good", "NEUTRAL": "neutral", "BAD": "bad"}[market["tier"]]
         mk = (f"<h2>Market Analysis ({market['date']})</h2><p class='big'>{e(market['summary'])}</p>"
@@ -811,15 +743,16 @@ h1{{color:#d4af37}} h2{{margin-top:0}}
 table{{border-collapse:collapse;width:100%;font-size:18px}}
 th{{text-align:left;background:#1c1c1c;color:#d4af37;padding:12px 14px;position:sticky;top:0}}
 td{{padding:12px 14px;border-bottom:1px solid #2a2a2a;white-space:nowrap}}
-.tk{{font-size:22px;font-weight:800;color:#2ecc71}} .lvl{{color:#4dd0ff;font-weight:800;font-size:20px}}
+.tk{{font-size:22px;font-weight:800;color:#fff}} .lvl{{color:#2ecc71;font-weight:800;font-size:20px}}
 tr.super td{{background:#2a1313}} tr.hot td{{background:#2a2412}}
 .small{{font-size:15px;color:#aaa}} .wrap{{overflow-x:auto}}
 </style></head><body>
-<h1>Breakout Scanner v7{e(asof)}</h1>
+<h1>Breakout Scanner v8{e(asof)}</h1>
 <div class="box {mcls}">{mk}</div>
 <h2>{top_title}</h2>
 <div class="wrap"><table>{head}{rows}</table></div>
-<p class="small">Score = how close to your ideal picture, out of 10 (tight, 10 EMA above 20, EMA cluster, 10 EMA tests, LEADER, hot sector).
+<p class="small">HOT SECTOR = top 3 for the week AND the month. GOOD SECTOR = top 3 for one of them.
+20 EMA rejects xN = days in the last {EMA_TEST_DAYS} that wicked under the 20 EMA but closed above it (bonus sign, not required).
 To level = how far below the breakout level the price is. Sector week/month = that sector ETF's move, to compare with the stock.
 Risk = % of your account to risk (market + sector). Shrink and Base/ADR: lower = tighter.
 LEADER = made a new 52-week high in the last {LEADER_NEW_HIGH_DAYS} days and is within {LEADER_MAX_BELOW_HIGH_PCT}% of it.
@@ -879,9 +812,8 @@ def check_tickers(tickers: list[str]):
         console.print(f"  Breakout level (PDH): [bold cyan]{fmt_price(metrics['breakout_level'])}[/bold cyan]"
                       f"   |   LEADER: {'[green]yes[/green]' if metrics['leader'] else 'no'}"
                       f" (52-week high was {metrics['days_since_high']} days ago, {metrics['below_high']:.0f}% below it)")
-        pts, _ = score_setup(metrics)
-        console.print(f"  Setup score: [bold]{pts:g}/8[/bold] before sector points (hot sector adds 1, super hot adds 2; "
-                      f"A+ needs {MIN_SCORE}+ out of 10)")
+        console.print(f"  20 EMA rejects (wick under, close above) in last {EMA_TEST_DAYS} days: "
+                      f"[bold]{metrics['ema20_rejects']}[/bold]")
         console.print(f"  EMA cluster: {'[green]yes[/green]' if metrics['ema_cluster'] else 'no'}"
                       f" (10/20 EMA and 50 SMA spread = {metrics['cluster_adr']:.2f} ADR)"
                       f"   |   10 EMA tests in last {EMA_TEST_DAYS} days: {metrics['ema10_tests']}")
@@ -894,7 +826,7 @@ def check_tickers(tickers: list[str]):
 # ----------------------------- MAIN ----------------------------------------
 def run_scan():
     start = time.time()
-    console.rule("[bold]Breakout Scanner v7[/bold]")
+    console.rule("[bold]Breakout Scanner v8[/bold]")
     if AS_OF:
         console.print(f"[bold magenta]TIME MACHINE: running as of {AS_OF}[/bold magenta]")
     console.print(f"Tightness rules (last {TIGHT_DAYS} days): candles <= {MAX_SHRINK} x ADR, "
@@ -929,35 +861,23 @@ def run_scan():
     market = get_market_analysis()
     candidates["risk_pct"] = [risk_for(market, st) for st in candidates["status"]]
 
-    scored = [score_setup(r, r["status"]) for _, r in candidates.iterrows()]
-    candidates["score"] = [p for p, _ in scored]
-    candidates["why"] = [", ".join(w) for _, w in scored]
-
-    # Best score first. Ties: hotter sector, then best sector month, then leaders, then higher ADR.
-    order = {"SUPER HOT": 0, "HOT": 1, "not hot": 2, "unknown": 3}
+    # Best first: HOT sector, then GOOD, then most 20 EMA rejects, then leaders, then tightest box.
+    order = {"HOT": 0, "GOOD": 1, "not hot": 2, "unknown": 3}
     candidates["sort"] = candidates["status"].map(order)
-    candidates = candidates.sort_values(["score", "sort", "sector_month", "leader_sort", "adr"],
-                                        ascending=[False, True, False, True, False], na_position="last")
+    candidates = candidates.sort_values(["sort", "ema20_rejects", "leader_sort", "base_adr"],
+                                        ascending=[True, False, True, True], na_position="last")
     all_passers = candidates
-    top = candidates[candidates["score"] >= MIN_SCORE].head(MAX_SHOW)
+    top = candidates.head(MAX_SHOW)
     rest = candidates.drop(index=top.index)
-    console.print(f"[bold]{len(all_passers)}[/bold] stocks passed every must-pass rule. "
-                  f"[bold green]{len(top)}[/bold green] scored {MIN_SCORE}+ out of 10 (A+ setups).")
+    console.print(f"[bold green]{len(all_passers)}[/bold green] stocks passed every rule. "
+                  f"Watchlist: the best {len(top)}.")
 
     show_market(market)
     show_sector_table(sectors)
-    if top.empty:
-        console.print("[yellow]No A+ setups today. That is normal: no trade beats a forced trade. "
-                      "Closest ones below (NOT A+).[/yellow]")
-        show_results(all_passers.head(3), title="Closest 3 (NOT A+, do not force trades)")
-    else:
-        show_results(top)
+    show_results(top)
 
     html_name = f"scan_results_{AS_OF}.html" if AS_OF else "scan_results.html"
-    if top.empty:
-        write_html(all_passers.head(3), sectors, market, html_name, rest=all_passers.iloc[3:], closest=True)
-    else:
-        write_html(top, sectors, market, html_name, rest=rest)
+    write_html(top, sectors, market, html_name, rest=rest)
     full = os.path.abspath(html_name)
     if OPEN_BROWSER:
         try:
@@ -969,10 +889,10 @@ def run_scan():
 
     out_name = f"scan_results_{AS_OF}.csv" if AS_OF else "scan_results.csv"
     drop_cols = ["sort", "leader_sort"]
-    top.drop(columns=drop_cols).to_csv(out_name)                    # only A+ setups: this is your watchlist
+    top.drop(columns=drop_cols).to_csv(out_name)                    # your watchlist (alerts watch these)
     all_name = f"scan_all_passers_{AS_OF}.csv" if AS_OF else "scan_all_passers.csv"
-    all_passers.drop(columns=drop_cols).to_csv(all_name)            # everyone who passed, with scores
-    console.print(f"\nSaved to [bold]{out_name}[/bold] (A+ only) and {all_name} (all)  "
+    all_passers.drop(columns=drop_cols).to_csv(all_name)            # everyone who passed
+    console.print(f"\nSaved to [bold]{out_name}[/bold] (watchlist) and {all_name} (all)  "
                   f"(finished in {(time.time() - start) / 60:.1f} min)")
 
     # Honest report on anything we couldn't check
